@@ -1,4 +1,4 @@
-export type FontCategory = 'sans-serif' | 'serif' | 'monospace';
+export type FontCategory = 'sans-serif' | 'serif' | 'monospace' | 'gujarati';
 
 export interface ExtractedTextItem {
   id: string;
@@ -17,7 +17,7 @@ export interface ExtractedTextItem {
   domHeight: number;
   // Font & style properties
   rawFontName: string;
-  matchedFamily: 'Helvetica' | 'TimesRoman' | 'Courier';
+  matchedFamily: 'Helvetica' | 'TimesRoman' | 'Courier' | 'Gujarati';
   fontSize: number;
   isBold: boolean;
   isItalic: boolean;

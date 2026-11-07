@@ -9,6 +9,7 @@ import {
   Check,
   Palette,
   Sparkles,
+  Languages,
 } from 'lucide-react';
 import { ExtractedTextItem } from '../types/pdf';
 
@@ -37,7 +38,11 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
 
   useEffect(() => {
     setCurrentText(item.currentText);
-    setMatchedFamily(item.matchedFamily);
+
+    // Auto-detect Gujarati script if present
+    const isGujarati = /[\u0A80-\u0AFF]/.test(item.originalText || item.currentText);
+    setMatchedFamily(isGujarati ? 'Gujarati' : item.matchedFamily);
+
     setFontSize(item.fontSize);
     setIsBold(item.isBold);
     setIsItalic(item.isItalic);
@@ -73,7 +78,8 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
 
   const handleReset = () => {
     setCurrentText(item.originalText);
-    setMatchedFamily(item.matchedFamily);
+    const isGujarati = /[\u0A80-\u0AFF]/.test(item.originalText);
+    setMatchedFamily(isGujarati ? 'Gujarati' : item.matchedFamily);
     setFontSize(item.fontSize);
     setIsBold(item.isBold);
     setIsItalic(item.isItalic);
@@ -84,24 +90,44 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
   const colorPresets = [
     { label: 'Black', hex: '#000000' },
     { label: 'Dark Gray', hex: '#374151' },
-    { label: 'Navy', hex: '#1e3a8a' },
-    { label: 'Blue', hex: '#2563eb' },
+    { label: 'Navy Blue', hex: '#1e3a8a' },
+    { label: 'Royal Blue', hex: '#2563eb' },
     { label: 'Red', hex: '#dc2626' },
-    { label: 'Green', hex: '#16a34a' },
+    { label: 'Dark Green', hex: '#15803d' },
   ];
 
+  const getCssFontFamily = () => {
+    switch (matchedFamily) {
+      case 'Gujarati':
+        return '"Noto Sans Gujarati", "Gujarati Sangam MN", Shruti, "Mukta Vaani", sans-serif';
+      case 'TimesRoman':
+        return '"Times New Roman", Times, Georgia, serif';
+      case 'Courier':
+        return '"Courier New", Courier, monospace';
+      default:
+        return '"Helvetica Neue", Helvetica, Arial, sans-serif';
+    }
+  };
+
+  const isGujaratiDetected = /[\u0A80-\u0AFF]/.test(currentText || item.originalText);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+      <div className="bg-slate-900 border border-slate-700/90 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center space-x-2">
             <span className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-400">
               <Sparkles className="w-4 h-4" />
             </span>
-            <h2 className="font-semibold text-slate-100 text-sm md:text-base">
-              Edit PDF Text (Same Font Style)
-            </h2>
+            <div>
+              <h2 className="font-semibold text-slate-100 text-sm md:text-base leading-none">
+                Edit Text (Exact Style Match)
+              </h2>
+              <span className="text-[11px] text-slate-400 mt-1 block">
+                {isGujaratiDetected ? 'Gujarati Indic Font Active' : 'Latin Typography Active'}
+              </span>
+            </div>
           </div>
           <button
             onClick={onClose}
@@ -114,57 +140,68 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
         {/* Content Body */}
         <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
           {/* Original Text Reference */}
-          <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800 text-xs">
-            <span className="text-slate-400 font-medium block mb-1">
-              Original Document Text:
-            </span>
-            <p className="font-mono text-slate-300 break-words line-clamp-3 select-all">
-              {item.originalText}
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2 text-[10px] text-slate-400">
-              <span className="bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700">
-                Font: {item.rawFontName || 'Standard'}
+          {item.originalText && (
+            <div className="p-3 bg-slate-950/70 rounded-xl border border-slate-800 text-xs">
+              <span className="text-slate-400 font-medium block mb-1">
+                Original Document Text:
               </span>
-              <span className="bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700">
-                Size: {item.fontSize}pt
-              </span>
+              <p
+                className="text-slate-200 select-all font-medium text-sm"
+                style={{ fontFamily: getCssFontFamily() }}
+              >
+                {item.originalText}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2 text-[10px] text-slate-400">
+                <span className="bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700">
+                  Detected Font: {item.rawFontName || item.matchedFamily}
+                </span>
+                <span className="bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700">
+                  Size: {item.fontSize}pt
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Replacement Text Editor (Document-Accurate High-Contrast White Paper View) */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-semibold text-slate-200">
+                New Replacement Text (Paper Preview):
+              </label>
+              {isGujaratiDetected && (
+                <span className="text-[10px] text-indigo-300 bg-indigo-500/10 px-2 py-0.5 rounded-full border border-indigo-500/30 flex items-center">
+                  <Languages className="w-3 h-3 mr-1" /> Gujarati Script
+                </span>
+              )}
+            </div>
+
+            {/* High-Contrast White Background for Crisp Font Visibility */}
+            <div className="p-1 rounded-xl bg-slate-800 border border-slate-700">
+              <textarea
+                value={currentText}
+                onChange={(e) => setCurrentText(e.target.value)}
+                disabled={isDeleted}
+                rows={3}
+                placeholder="Type replacement text here..."
+                className={`w-full px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/40 text-base shadow-sm transition-all leading-relaxed ${
+                  isDeleted ? 'opacity-40 line-through' : ''
+                }`}
+                style={{
+                  fontFamily: getCssFontFamily(),
+                  fontWeight: isBold ? 700 : 400,
+                  fontStyle: isItalic ? 'italic' : 'normal',
+                  color: isDeleted ? '#64748b' : color || '#000000',
+                }}
+                autoFocus
+              />
             </div>
           </div>
 
-          {/* New Text Editor */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              New Replacement Text:
-            </label>
-            <textarea
-              value={currentText}
-              onChange={(e) => setCurrentText(e.target.value)}
-              disabled={isDeleted}
-              rows={3}
-              placeholder="Enter replacement text here..."
-              className={`w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-slate-100 text-sm placeholder-slate-500 transition-colors ${
-                isDeleted ? 'opacity-40 line-through' : ''
-              }`}
-              style={{
-                fontFamily:
-                  matchedFamily === 'TimesRoman'
-                    ? 'serif'
-                    : matchedFamily === 'Courier'
-                    ? 'monospace'
-                    : 'sans-serif',
-                fontWeight: isBold ? 'bold' : 'normal',
-                fontStyle: isItalic ? 'italic' : 'normal',
-                color: isDeleted ? '#64748b' : color,
-              }}
-              autoFocus
-            />
-          </div>
-
-          {/* Auto-detected Font Controls */}
-          <div className="p-4 bg-slate-800/50 rounded-xl border border-slate-700/60 space-y-3.5">
+          {/* Style Controls */}
+          <div className="p-4 bg-slate-800/60 rounded-xl border border-slate-700/60 space-y-3.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-300 flex items-center">
-                <Type className="w-3.5 h-3.5 mr-1.5 text-indigo-400" /> Matched Style
+                <Type className="w-3.5 h-3.5 mr-1.5 text-indigo-400" /> Typography & Style
               </span>
               <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 font-medium">
                 Auto-Matched
@@ -181,11 +218,12 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                   value={matchedFamily}
                   onChange={(e) =>
                     setMatchedFamily(
-                      e.target.value as 'Helvetica' | 'TimesRoman' | 'Courier'
+                      e.target.value as 'Helvetica' | 'TimesRoman' | 'Courier' | 'Gujarati'
                     )
                   }
                   className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-200 focus:border-indigo-500"
                 >
+                  <option value="Gujarati">Gujarati (Noto Sans Gujarati / Shruti)</option>
                   <option value="Helvetica">Helvetica (Sans-Serif / Arial)</option>
                   <option value="TimesRoman">Times New Roman (Serif)</option>
                   <option value="Courier">Courier (Monospace)</option>
@@ -200,7 +238,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                 <div className="flex items-center space-x-1">
                   <button
                     type="button"
-                    onClick={() => setFontSize((s) => Math.max(4, Math.round((s - 1) * 10) / 10))}
+                    onClick={() => setFontSize((s) => Math.max(4, Math.round((s - 0.5) * 10) / 10))}
                     className="px-2 py-1 bg-slate-900 hover:bg-slate-700 border border-slate-700 rounded text-xs text-slate-200"
                   >
                     -
@@ -216,7 +254,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                   />
                   <button
                     type="button"
-                    onClick={() => setFontSize((s) => Math.round((s + 1) * 10) / 10)}
+                    onClick={() => setFontSize((s) => Math.round((s + 0.5) * 10) / 10)}
                     className="px-2 py-1 bg-slate-900 hover:bg-slate-700 border border-slate-700 rounded text-xs text-slate-200"
                   >
                     +
@@ -225,9 +263,8 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               </div>
             </div>
 
-            {/* Styling Toggles & Color */}
+            {/* Bold / Italic & Color Presets */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              {/* Bold / Italic */}
               <div className="flex items-center space-x-1.5">
                 <button
                   type="button"
@@ -258,7 +295,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                 </button>
               </div>
 
-              {/* Color Picker & Presets */}
+              {/* Color Presets */}
               <div className="flex items-center space-x-2">
                 <div className="flex items-center space-x-1">
                   <Palette className="w-3.5 h-3.5 text-slate-400" />
@@ -267,7 +304,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                     value={color}
                     onChange={(e) => setColor(e.target.value)}
                     className="w-7 h-7 rounded border-0 bg-transparent cursor-pointer"
-                    title="Choose color"
+                    title="Custom color"
                   />
                 </div>
                 <div className="flex space-x-1">
@@ -286,13 +323,13 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
             </div>
           </div>
 
-          {/* Delete Option */}
+          {/* Erase / Redact Option */}
           <div className="flex items-center justify-between p-3 bg-red-950/20 border border-red-900/30 rounded-xl">
             <div className="flex items-center space-x-2">
               <Trash2 className="w-4 h-4 text-red-400" />
               <div>
                 <p className="text-xs font-medium text-red-200">
-                  Erase Original Text
+                  Erase Original Area
                 </p>
                 <p className="text-[10px] text-red-400/80">
                   Whiteouts the original text completely from the PDF
@@ -308,7 +345,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                   : 'bg-red-950/50 text-red-300 border-red-800/50 hover:bg-red-900/50'
               }`}
             >
-              {isDeleted ? 'Erased (Undo)' : 'Erase Text'}
+              {isDeleted ? 'Erased (Undo)' : 'Erase Area'}
             </button>
           </div>
         </div>
@@ -338,7 +375,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               className="flex items-center space-x-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-md shadow-indigo-600/20 transition-all"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>Save & Match Style</span>
+              <span>Apply & Match Style</span>
             </button>
           </div>
         </div>

@@ -25,11 +25,23 @@ export class PdfPasswordRequiredError extends Error {
 let cachedPdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
 let cachedBuffer: ArrayBuffer | null = null;
 
-export function detectFontStyle(rawFontName: string): {
-  family: 'Helvetica' | 'TimesRoman' | 'Courier';
+export function detectFontStyle(
+  rawFontName: string,
+  textSample?: string
+): {
+  family: 'Helvetica' | 'TimesRoman' | 'Courier' | 'Gujarati';
   isBold: boolean;
   isItalic: boolean;
 } {
+  // If sample text contains Gujarati characters, prioritize Gujarati typography
+  if (textSample && /[\u0A80-\u0AFF]/.test(textSample)) {
+    return {
+      family: 'Gujarati',
+      isBold: (rawFontName || '').toLowerCase().includes('bold') || false,
+      isItalic: (rawFontName || '').toLowerCase().includes('italic') || false,
+    };
+  }
+
   const lower = (rawFontName || '').toLowerCase();
 
   const isBold =
@@ -47,9 +59,16 @@ export function detectFontStyle(rawFontName: string): {
     lower.includes('oblique') ||
     lower.includes('slanted');
 
-  let family: 'Helvetica' | 'TimesRoman' | 'Courier' = 'Helvetica';
+  let family: 'Helvetica' | 'TimesRoman' | 'Courier' | 'Gujarati' = 'Helvetica';
 
   if (
+    lower.includes('gujarati') ||
+    lower.includes('shruti') ||
+    lower.includes('noto') ||
+    lower.includes('indic')
+  ) {
+    family = 'Gujarati';
+  } else if (
     lower.includes('times') ||
     lower.includes('serif') ||
     lower.includes('georgia') ||
@@ -176,10 +195,8 @@ function clusterPageTextItems(
   let clusterCounter = 0;
 
   for (const group of lineGroups) {
-    // Sort horizontally within line
     group.sort((a, b) => a.pdfX - b.pdfX);
 
-    // Merge adjacent tokens into single words/lines
     let currentCluster: ParsedRawItem[] = [];
 
     const flushCluster = () => {
@@ -189,14 +206,12 @@ function clusterPageTextItems(
       const first = currentCluster[0];
       const last = currentCluster[currentCluster.length - 1];
 
-      // Assemble merged text with proper whitespace
       let mergedText = '';
       for (let i = 0; i < currentCluster.length; i++) {
         const curr = currentCluster[i];
         if (i > 0) {
           const prev = currentCluster[i - 1];
           const gap = curr.pdfX - (prev.pdfX + prev.pdfWidth);
-          // Insert space if gap is notable and not already spaced
           if (
             gap > prev.fontSize * 0.18 &&
             !mergedText.endsWith(' ') &&
@@ -219,7 +234,8 @@ function clusterPageTextItems(
       );
       const dominantFontName = currentCluster[0].fontName;
 
-      const style = detectFontStyle(dominantFontName);
+      // Detect style with Gujarati support
+      const style = detectFontStyle(dominantFontName, mergedText);
 
       const [domX, domBaselineY] = viewport.convertToViewportPoint(
         clusterPdfX,
@@ -363,8 +379,7 @@ export function renderPageToCanvas(
     const page = await pdfDoc.getPage(pageNumber);
     if (isCancelled) return;
 
-    // HIGH-DPI RETINA SCALING:
-    // Multiply internal canvas buffer by devicePixelRatio (capped at 2.0x for max crispness & efficiency)
+    // HIGH-DPI RETINA SCALING
     const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 2.0), 3.0);
     const renderScale = scale * dpr;
     const viewport = page.getViewport({ scale: renderScale });
@@ -377,7 +392,6 @@ export function renderPageToCanvas(
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    // Enable high quality rendering
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
@@ -454,7 +468,7 @@ export async function generateEditedPdf(
     };
   };
 
-  // Check if any edited text contains Unicode characters (like Gujarati or Devanagari)
+  // Check if any edited text contains Unicode/Gujarati characters
   const containsUnicode = editedItems.some(
     (item) =>
       item.isEdited &&
@@ -462,7 +476,7 @@ export async function generateEditedPdf(
       hasUnicodeChars(item.currentText)
   );
 
-  // If standard ASCII/Latin, try native vector edit first
+  // If standard ASCII/Latin and not Gujarati, try native vector edit first
   if (!containsUnicode) {
     try {
       const pdfDoc = await PDFDocument.load(originalArrayBuffer.slice(0), {
@@ -519,7 +533,7 @@ export async function generateEditedPdf(
     }
   }
 
-  // Universal Fallback: High-res Canvas Reconstitution (supports Unicode/Gujarati flawlessly)
+  // Universal Fallback: High-res Canvas Reconstitution (supports Unicode & Gujarati flawlessly)
   let pdfDoc = cachedPdfDoc;
   if (!pdfDoc || cachedBuffer !== originalArrayBuffer) {
     const loadingTask = pdfjsLib.getDocument({
@@ -574,12 +588,15 @@ export async function generateEditedPdf(
         const fontStyle = item.isItalic ? 'italic ' : '';
         const fontWeight = item.isBold ? 'bold ' : 'normal ';
         const fontSizePx = item.fontSize * renderScale;
+
         const fontFamily =
-          item.matchedFamily === 'TimesRoman'
+          item.matchedFamily === 'Gujarati'
+            ? '"Noto Sans Gujarati", "Gujarati Sangam MN", Shruti, "Mukta Vaani", sans-serif'
+            : item.matchedFamily === 'TimesRoman'
             ? 'serif'
             : item.matchedFamily === 'Courier'
             ? 'monospace'
-            : 'sans-serif, Arial, "Noto Sans Gujarati", "Shruti"';
+            : 'sans-serif, Arial';
 
         ctx.font = `${fontStyle}${fontWeight}${fontSizePx}px ${fontFamily}`;
         ctx.textBaseline = 'alphabetic';

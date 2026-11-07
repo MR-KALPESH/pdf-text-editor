@@ -222,11 +222,13 @@ export const PageViewer: React.FC<PageViewerProps> = ({
             const isDeleted = item.isDeleted;
 
             const cssFontFamily =
-              item.matchedFamily === 'TimesRoman'
+              item.matchedFamily === 'Gujarati'
+                ? '"Noto Sans Gujarati", "Gujarati Sangam MN", Shruti, "Mukta Vaani", sans-serif'
+                : item.matchedFamily === 'TimesRoman'
                 ? '"Times New Roman", Times, Georgia, serif'
                 : item.matchedFamily === 'Courier'
                 ? '"Courier New", Courier, monospace'
-                : '"Helvetica Neue", Helvetica, Arial, "Noto Sans Gujarati", "Shruti", sans-serif';
+                : '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
             return (
               <div
