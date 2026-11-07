@@ -24,6 +24,7 @@ export interface ExtractedTextItem {
   color: string; // Hex color code (e.g. #000000)
   isEdited: boolean;
   isDeleted?: boolean;
+  isCustomArea?: boolean;
 }
 
 export interface PageInfo {

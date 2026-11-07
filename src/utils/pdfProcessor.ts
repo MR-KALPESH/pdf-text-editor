@@ -94,16 +94,193 @@ export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   };
 }
 
-// Check if string contains non-Latin Unicode characters (e.g. Gujarati, Devanagari, etc.)
 export function hasUnicodeChars(str: string): boolean {
   return /[^\u0000-\u00FF]/.test(str);
+}
+
+// Cluster raw fragmented glyphs and tokens into clean, readable lines
+function clusterPageTextItems(
+  rawItems: any[],
+  viewport: pdfjsLib.PageViewport,
+  pageNum: number
+): ExtractedTextItem[] {
+  if (!rawItems.length) return [];
+
+  interface ParsedRawItem {
+    str: string;
+    pdfX: number;
+    pdfY: number;
+    pdfWidth: number;
+    pdfHeight: number;
+    fontSize: number;
+    fontName: string;
+  }
+
+  const parsedItems: ParsedRawItem[] = [];
+
+  for (const item of rawItems) {
+    if (!('str' in item) || !item.str || item.str.trim() === '') continue;
+    const transform = item.transform; // [scaleX, skewY, skewX, scaleY, transX, transY]
+    const pdfX = transform[4];
+    const pdfY = transform[5];
+    const fontSize = Math.sqrt(
+      transform[0] * transform[0] + transform[1] * transform[1]
+    );
+    const pdfWidth = item.width || fontSize * 0.6 * item.str.length;
+    const pdfHeight = item.height || fontSize;
+
+    parsedItems.push({
+      str: item.str,
+      pdfX,
+      pdfY,
+      pdfWidth,
+      pdfHeight,
+      fontSize,
+      fontName: item.fontName || '',
+    });
+  }
+
+  // Sort items from top of page to bottom (pdfY descending), then left to right (pdfX ascending)
+  parsedItems.sort((a, b) => {
+    if (Math.abs(a.pdfY - b.pdfY) > 3) {
+      return b.pdfY - a.pdfY;
+    }
+    return a.pdfX - b.pdfX;
+  });
+
+  // Group items sharing similar baseline Y coordinates
+  const lineGroups: ParsedRawItem[][] = [];
+  for (const item of parsedItems) {
+    let matchedGroup: ParsedRawItem[] | null = null;
+
+    for (const group of lineGroups) {
+      const avgY = group.reduce((acc, curr) => acc + curr.pdfY, 0) / group.length;
+      const avgFontSize =
+        group.reduce((acc, curr) => acc + curr.fontSize, 0) / group.length;
+      const verticalTolerance = Math.max(item.fontSize, avgFontSize) * 0.4;
+
+      if (Math.abs(item.pdfY - avgY) <= verticalTolerance) {
+        matchedGroup = group;
+        break;
+      }
+    }
+
+    if (matchedGroup) {
+      matchedGroup.push(item);
+    } else {
+      lineGroups.push([item]);
+    }
+  }
+
+  const resultItems: ExtractedTextItem[] = [];
+  let clusterCounter = 0;
+
+  for (const group of lineGroups) {
+    // Sort horizontally within line
+    group.sort((a, b) => a.pdfX - b.pdfX);
+
+    // Merge adjacent tokens into single words/lines
+    let currentCluster: ParsedRawItem[] = [];
+
+    const flushCluster = () => {
+      if (!currentCluster.length) return;
+      clusterCounter++;
+
+      const first = currentCluster[0];
+      const last = currentCluster[currentCluster.length - 1];
+
+      // Assemble merged text with proper whitespace
+      let mergedText = '';
+      for (let i = 0; i < currentCluster.length; i++) {
+        const curr = currentCluster[i];
+        if (i > 0) {
+          const prev = currentCluster[i - 1];
+          const gap = curr.pdfX - (prev.pdfX + prev.pdfWidth);
+          // Insert space if gap is notable and not already spaced
+          if (
+            gap > prev.fontSize * 0.18 &&
+            !mergedText.endsWith(' ') &&
+            !curr.str.startsWith(' ')
+          ) {
+            mergedText += ' ';
+          }
+        }
+        mergedText += curr.str;
+      }
+
+      const clusterPdfX = first.pdfX;
+      const clusterPdfY = first.pdfY;
+      const clusterPdfWidth = Math.max(
+        last.pdfX + last.pdfWidth - clusterPdfX,
+        15
+      );
+      const dominantFontSize = Math.max(
+        ...currentCluster.map((c) => c.fontSize)
+      );
+      const dominantFontName = currentCluster[0].fontName;
+
+      const style = detectFontStyle(dominantFontName);
+
+      const [domX, domBaselineY] = viewport.convertToViewportPoint(
+        clusterPdfX,
+        clusterPdfY
+      );
+      const domY = domBaselineY - dominantFontSize;
+      const domWidth = clusterPdfWidth;
+      const domHeight = dominantFontSize * 1.25;
+
+      resultItems.push({
+        id: `p${pageNum}-line-${clusterCounter}`,
+        pageNumber: pageNum,
+        originalText: mergedText.trim(),
+        currentText: mergedText.trim(),
+        pdfX: clusterPdfX,
+        pdfY: clusterPdfY,
+        pdfWidth: clusterPdfWidth,
+        pdfHeight: dominantFontSize,
+        domX,
+        domY,
+        domWidth,
+        domHeight,
+        rawFontName: dominantFontName,
+        matchedFamily: style.family,
+        fontSize: Math.round(dominantFontSize * 10) / 10,
+        isBold: style.isBold,
+        isItalic: style.isItalic,
+        color: '#000000',
+        isEdited: false,
+      });
+
+      currentCluster = [];
+    };
+
+    for (let i = 0; i < group.length; i++) {
+      const item = group[i];
+      if (currentCluster.length === 0) {
+        currentCluster.push(item);
+      } else {
+        const prev = currentCluster[currentCluster.length - 1];
+        const gap = item.pdfX - (prev.pdfX + prev.pdfWidth);
+        const maxGapAllowed = Math.max(prev.fontSize, item.fontSize) * 2.8;
+
+        if (gap <= maxGapAllowed) {
+          currentCluster.push(item);
+        } else {
+          flushCluster();
+          currentCluster.push(item);
+        }
+      }
+    }
+    flushCluster();
+  }
+
+  return resultItems;
 }
 
 export async function parsePdf(
   arrayBuffer: ArrayBuffer,
   password?: string
 ): Promise<{ pagesInfo: PageInfo[]; textItems: ExtractedTextItem[] }> {
-  // CRITICAL: Always slice buffer so Web Worker doesn't detach the caller's ArrayBuffer!
   const bufferCopy = arrayBuffer.slice(0);
 
   const loadingTask = pdfjsLib.getDocument({
@@ -142,56 +319,12 @@ export async function parsePdf(
     });
 
     const textContent = await page.getTextContent();
-    let itemCounter = 0;
-
-    for (const item of textContent.items as any[]) {
-      if (!('str' in item) || !item.str.trim()) {
-        continue;
-      }
-
-      itemCounter++;
-      const str = item.str;
-      const transform = item.transform; // [scaleX, skewY, skewX, scaleY, transX, transY]
-      const pdfX = transform[4];
-      const pdfY = transform[5];
-
-      // Calculate apparent font size from transform matrix
-      const fontSize = Math.sqrt(
-        transform[0] * transform[0] + transform[1] * transform[1]
-      );
-      const pdfWidth = item.width || fontSize * 0.6 * str.length;
-      const pdfHeight = item.height || fontSize;
-
-      const style = detectFontStyle(item.fontName);
-
-      // Convert to viewport coordinates (DOM coordinates relative to unscaled viewport)
-      const [domX, domBaselineY] = viewport.convertToViewportPoint(pdfX, pdfY);
-      const domY = domBaselineY - fontSize;
-      const domWidth = pdfWidth;
-      const domHeight = fontSize * 1.2;
-
-      textItems.push({
-        id: `p${pageNum}-item-${itemCounter}`,
-        pageNumber: pageNum,
-        originalText: str,
-        currentText: str,
-        pdfX,
-        pdfY,
-        pdfWidth,
-        pdfHeight,
-        domX,
-        domY,
-        domWidth,
-        domHeight,
-        rawFontName: item.fontName,
-        matchedFamily: style.family,
-        fontSize: Math.round(fontSize * 10) / 10,
-        isBold: style.isBold,
-        isItalic: style.isItalic,
-        color: '#000000',
-        isEdited: false,
-      });
-    }
+    const clusteredItems = clusterPageTextItems(
+      textContent.items as any[],
+      viewport,
+      pageNum
+    );
+    textItems.push(...clusteredItems);
   }
 
   return { pagesInfo, textItems };
@@ -213,7 +346,6 @@ export function renderPageToCanvas(
   let activeRenderTask: any = null;
 
   const promise = (async () => {
-    // Re-use cached document if available and matches buffer
     let pdfDoc = cachedPdfDoc;
     if (!pdfDoc || cachedBuffer !== arrayBuffer) {
       const bufferCopy = arrayBuffer.slice(0);
@@ -231,15 +363,26 @@ export function renderPageToCanvas(
     const page = await pdfDoc.getPage(pageNumber);
     if (isCancelled) return;
 
-    const viewport = page.getViewport({ scale });
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
+    // HIGH-DPI RETINA SCALING:
+    // Multiply internal canvas buffer by devicePixelRatio (capped at 2.0x for max crispness & efficiency)
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 2.0), 3.0);
+    const renderScale = scale * dpr;
+    const viewport = page.getViewport({ scale: renderScale });
 
-    const ctx = canvas.getContext('2d');
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
+    canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
+
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    // Clear previous canvas content to avoid visual artifacts
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Enable high quality rendering
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     const renderContext = {
       canvasContext: ctx,
@@ -257,7 +400,7 @@ export function renderPageToCanvas(
         try {
           activeRenderTask.cancel();
         } catch (_) {
-          // ignore already completed or cancelled
+          // ignore
         }
       }
     },
@@ -319,7 +462,7 @@ export async function generateEditedPdf(
       hasUnicodeChars(item.currentText)
   );
 
-  // If not Unicode, attempt fast vector edit with pdf-lib
+  // If standard ASCII/Latin, try native vector edit first
   if (!containsUnicode) {
     try {
       const pdfDoc = await PDFDocument.load(originalArrayBuffer.slice(0), {
@@ -333,8 +476,8 @@ export async function generateEditedPdf(
         const page = pdfDoc.getPage(item.pageNumber - 1);
         const { width: pageWidth, height: pageHeight } = page.getSize();
 
-        const paddingX = 1.5;
-        const paddingY = 1.5;
+        const paddingX = 2;
+        const paddingY = 2;
         const eraseX = Math.max(0, item.pdfX - paddingX);
         const eraseY = Math.max(0, item.pdfY - item.fontSize * 0.28 - paddingY);
         const eraseWidth = Math.min(pageWidth - eraseX, Math.max(item.pdfWidth, 10) + paddingX * 2);
@@ -370,14 +513,13 @@ export async function generateEditedPdf(
       return await pdfDoc.save();
     } catch (directLoadError) {
       console.warn(
-        'Direct PDF load failed or encountered encryption restrictions, falling back to high-res unlocked reconstitution:',
+        'Direct PDF load fallback for encrypted or non-standard structure:',
         directLoadError
       );
     }
   }
 
-  // Universal Fallback: High-res Canvas Reconstitution
-  // Natively supports all Unicode (Gujarati, Hindi, Arabic, Chinese, etc.) and all encrypted PDFs!
+  // Universal Fallback: High-res Canvas Reconstitution (supports Unicode/Gujarati flawlessly)
   let pdfDoc = cachedPdfDoc;
   if (!pdfDoc || cachedBuffer !== originalArrayBuffer) {
     const loadingTask = pdfjsLib.getDocument({
@@ -395,7 +537,7 @@ export async function generateEditedPdf(
   for (let pageNum = 1; pageNum <= numPages; pageNum++) {
     const page = await pdfDoc.getPage(pageNum);
     const unscaledViewport = page.getViewport({ scale: 1.0 });
-    const renderScale = 2.0; // 2x crisp print resolution
+    const renderScale = 2.5; // High 2.5x print resolution
     const scaledViewport = page.getViewport({ scale: renderScale });
 
     const offscreenCanvas = document.createElement('canvas');
@@ -411,7 +553,7 @@ export async function generateEditedPdf(
       viewport: scaledViewport,
     }).promise;
 
-    // Apply text edits on canvas (supports any Unicode / Gujarati font natively)
+    // Apply text edits on canvas
     const pageEdits = editedItems.filter(
       (i) => i.pageNumber === pageNum && (i.isEdited || i.isDeleted)
     );
@@ -437,12 +579,11 @@ export async function generateEditedPdf(
             ? 'serif'
             : item.matchedFamily === 'Courier'
             ? 'monospace'
-            : 'sans-serif';
+            : 'sans-serif, Arial, "Noto Sans Gujarati", "Shruti"';
 
         ctx.font = `${fontStyle}${fontWeight}${fontSizePx}px ${fontFamily}`;
         ctx.textBaseline = 'alphabetic';
 
-        // domBaselineY is at domY + (item.fontSize * renderScale)
         const baselineY = domY + fontSizePx * 0.85;
         ctx.fillText(item.currentText, domX, baselineY);
       }

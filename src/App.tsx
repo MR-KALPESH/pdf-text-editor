@@ -19,6 +19,8 @@ import {
   Layers,
   ArrowRight,
   Lock,
+  Crop,
+  MousePointer,
 } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -31,10 +33,11 @@ export const App: React.FC = () => {
     currentPage: 1,
     pagesInfo: [],
     textItems: [],
-    zoom: 1.0,
+    zoom: 1.25,
     isProcessing: false,
   });
 
+  const [activeMode, setActiveMode] = useState<'select' | 'draw'>('select');
   const [selectedItem, setSelectedItem] = useState<ExtractedTextItem | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -88,18 +91,17 @@ export const App: React.FC = () => {
         currentPage: 1,
         pagesInfo,
         textItems,
-        zoom: 1.1,
+        zoom: 1.3,
         isProcessing: false,
       });
 
-      // Clear password modal if open
       setIsPasswordModalOpen(false);
       setIsPasswordIncorrect(false);
       setPendingFile(null);
 
       showNotification(
         'success',
-        `Successfully unlocked "${file.name}" (${pagesInfo.length} pages, ${textItems.length} text items).`
+        `Unlocked "${file.name}" with ${pagesInfo.length} pages and ${textItems.length} unified lines.`
       );
     } catch (err: any) {
       setPdfState((s) => ({ ...s, isProcessing: false }));
@@ -152,18 +154,42 @@ export const App: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handleSaveTextItem = (updatedItem: ExtractedTextItem) => {
-    setPdfState((prevState) => ({
-      ...prevState,
-      textItems: prevState.textItems.map((item) =>
-        item.id === updatedItem.id ? updatedItem : item
-      ),
+  const handleAddCustomArea = (newItem: ExtractedTextItem) => {
+    setPdfState((s) => ({
+      ...s,
+      textItems: [newItem, ...s.textItems],
     }));
+    setSelectedItem(newItem);
+    setIsModalOpen(true);
+    showNotification('info', 'Box area selected! Enter replacement text.');
+  };
+
+  const handleSaveTextItem = (updatedItem: ExtractedTextItem) => {
+    setPdfState((prevState) => {
+      const exists = prevState.textItems.some((i) => i.id === updatedItem.id);
+      const textItems = exists
+        ? prevState.textItems.map((item) =>
+            item.id === updatedItem.id ? updatedItem : item
+          )
+        : [updatedItem, ...prevState.textItems];
+      return { ...prevState, textItems };
+    });
 
     showNotification(
       'success',
-      `Updated text with matching font style (${updatedItem.matchedFamily}, ${updatedItem.fontSize}pt).`
+      `Applied text update with matching ${updatedItem.matchedFamily} ${updatedItem.fontSize}pt.`
     );
+  };
+
+  const handleFitWidth = () => {
+    const pageInfo = pdfState.pagesInfo.find(
+      (p) => p.pageNumber === pdfState.currentPage
+    );
+    if (!pageInfo) return;
+    // Available viewport width approximate
+    const availableWidth = window.innerWidth - (window.innerWidth >= 1024 ? 360 : 40);
+    const targetZoom = Math.min(2.5, Math.max(0.6, (availableWidth - 60) / pageInfo.width));
+    setPdfState((s) => ({ ...s, zoom: Math.round(targetZoom * 100) / 100 }));
   };
 
   const handleResetAll = () => {
@@ -172,12 +198,14 @@ export const App: React.FC = () => {
     }
     setPdfState((prevState) => ({
       ...prevState,
-      textItems: prevState.textItems.map((item) => ({
-        ...item,
-        currentText: item.originalText,
-        isEdited: false,
-        isDeleted: false,
-      })),
+      textItems: prevState.textItems
+        .filter((i) => !i.isCustomArea)
+        .map((item) => ({
+          ...item,
+          currentText: item.originalText,
+          isEdited: false,
+          isDeleted: false,
+        })),
     }));
     showNotification('info', 'All modifications have been reverted.');
   };
@@ -197,7 +225,6 @@ export const App: React.FC = () => {
         pdfState.password
       );
 
-      // Create download link
       const blob = new Blob([modifiedPdfBytes], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -232,7 +259,6 @@ export const App: React.FC = () => {
     (p) => p.pageNumber === pdfState.currentPage
   );
 
-  // Filter text items on current page for sidebar search
   const filteredPageItems = pdfState.textItems.filter((i) => {
     const matchesPage = i.pageNumber === pdfState.currentPage;
     if (!searchQuery.trim()) return matchesPage;
@@ -278,18 +304,20 @@ export const App: React.FC = () => {
         zoom={pdfState.zoom}
         editedCount={editedItems.length}
         isProcessing={pdfState.isProcessing}
+        activeMode={activeMode}
+        onModeChange={setActiveMode}
         onUpload={handleFileInputChange}
         onPageChange={(page) =>
           setPdfState((s) => ({ ...s, currentPage: page }))
         }
         onZoomChange={(zoom) => setPdfState((s) => ({ ...s, zoom }))}
+        onFitWidth={handleFitWidth}
         onResetAll={handleResetAll}
         onDownload={handleDownload}
       />
 
       {/* Main Workspace */}
       <div className="flex-1 flex overflow-hidden">
-        {/* If no PDF is loaded, display Dropzone Welcome Screen */}
         {!pdfState.arrayBuffer ? (
           <div
             className="flex-1 flex flex-col items-center justify-center p-6 text-center"
@@ -306,12 +334,11 @@ export const App: React.FC = () => {
                   Upload PDF to Edit Text
                 </h2>
                 <p className="text-sm text-slate-400 mt-2 leading-relaxed">
-                  Select and edit any text line in your document. The editor
-                  automatically detects and applies the{' '}
+                  Razor-sharp HD rendering. Edit complete lines or drag a box
+                  over any text. The editor automatically applies the{' '}
                   <span className="text-indigo-400 font-semibold">
                     exact font family, size, weight, and style
-                  </span>{' '}
-                  before downloading.
+                  </span>.
                 </p>
               </div>
 
@@ -330,49 +357,66 @@ export const App: React.FC = () => {
 
               <div className="pt-4 border-t border-slate-800/80 w-full text-xs text-slate-400 flex flex-wrap items-center justify-center gap-3">
                 <span className="flex items-center">
-                  <Sparkles className="w-3.5 h-3.5 mr-1 text-emerald-400" /> 100%
-                  Client-side & Private
+                  <Sparkles className="w-3.5 h-3.5 mr-1 text-emerald-400" /> HD
+                  Retina Crisp
                 </span>
                 <span>•</span>
                 <span className="flex items-center text-slate-300">
                   <Lock className="w-3.5 h-3.5 mr-1 text-amber-400" /> Password
-                  Protected PDFs Supported
+                  Protected Supported
                 </span>
               </div>
             </div>
           </div>
         ) : (
-          /* Editor Layout: Sidebar + Canvas Viewer */
           <div className="flex-1 flex overflow-hidden">
             {/* Sidebar Inspector Panel */}
             <aside className="w-80 border-r border-slate-800 bg-slate-900/60 backdrop-blur-sm hidden lg:flex flex-col">
+              {/* Tool Selector Info Banner */}
+              <div className="p-3 border-b border-slate-800/80 bg-slate-950/40 flex items-center justify-between text-xs">
+                <div className="flex items-center space-x-1.5 text-slate-300">
+                  {activeMode === 'select' ? (
+                    <MousePointer className="w-3.5 h-3.5 text-indigo-400" />
+                  ) : (
+                    <Crop className="w-3.5 h-3.5 text-indigo-400" />
+                  )}
+                  <span className="font-medium">
+                    {activeMode === 'select'
+                      ? 'Line Click Mode'
+                      : 'Draw Area Replace Mode'}
+                  </span>
+                </div>
+                <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded border border-slate-700">
+                  Page {pdfState.currentPage}
+                </span>
+              </div>
+
               {/* Search text within current page */}
-              <div className="p-3.5 border-b border-slate-800">
+              <div className="p-3 border-b border-slate-800">
                 <div className="relative">
                   <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search page text..."
+                    placeholder="Search line text..."
                     className="w-full pl-9 pr-3 py-1.5 bg-slate-950 border border-slate-700/80 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                   />
                 </div>
               </div>
 
-              {/* Text Blocks List */}
+              {/* Text Lines List */}
               <div className="flex-1 overflow-y-auto p-3 space-y-2">
                 <div className="flex items-center justify-between text-xs text-slate-400 px-1 pb-1">
                   <span className="font-semibold flex items-center">
                     <Layers className="w-3.5 h-3.5 mr-1 text-indigo-400" />
-                    Page {pdfState.currentPage} Blocks
+                    Unified Lines ({filteredPageItems.length})
                   </span>
-                  <span>{filteredPageItems.length} items</span>
                 </div>
 
                 {filteredPageItems.length === 0 ? (
                   <div className="text-center py-8 text-xs text-slate-400">
-                    No text blocks match your search.
+                    No matching text lines.
                   </div>
                 ) : (
                   filteredPageItems.map((item) => (
@@ -388,6 +432,7 @@ export const App: React.FC = () => {
                       <div className="flex items-center justify-between gap-1 mb-1">
                         <span className="font-mono text-[10px] text-indigo-300 bg-indigo-950/60 px-1.5 py-0.5 rounded border border-indigo-800/50">
                           {item.matchedFamily} • {item.fontSize}pt
+                          {item.isBold ? ' (Bold)' : ''}
                         </span>
                         {item.isEdited && (
                           <span className="text-[9px] text-emerald-400 font-semibold bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-800/40">
@@ -406,14 +451,16 @@ export const App: React.FC = () => {
                           item.isDeleted ? 'line-through opacity-40' : ''
                         }`}
                       >
-                        {item.currentText}
+                        {item.currentText || item.originalText || '[Custom Area Box]'}
                       </p>
 
-                      {item.isEdited && item.currentText !== item.originalText && (
-                        <p className="text-[10px] text-slate-400 line-clamp-1 mt-1 font-mono">
-                          Was: {item.originalText}
-                        </p>
-                      )}
+                      {item.isEdited &&
+                        item.currentText !== item.originalText &&
+                        item.originalText && (
+                          <p className="text-[10px] text-slate-400 line-clamp-1 mt-1 font-mono">
+                            Was: {item.originalText}
+                          </p>
+                        )}
                     </div>
                   ))
                 )}
@@ -448,7 +495,9 @@ export const App: React.FC = () => {
                 textItems={pdfState.textItems}
                 zoom={pdfState.zoom}
                 password={pdfState.password}
+                activeMode={activeMode}
                 onSelectTextItem={handleSelectTextItem}
+                onAddCustomArea={handleAddCustomArea}
               />
             </main>
           </div>
