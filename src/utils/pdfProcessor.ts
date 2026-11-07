@@ -21,6 +21,10 @@ export class PdfPasswordRequiredError extends Error {
   }
 }
 
+// Cached PDF.js document to avoid re-parsing on every zoom/page render
+let cachedPdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
+let cachedBuffer: ArrayBuffer | null = null;
+
 export function detectFontStyle(rawFontName: string): {
   family: 'Helvetica' | 'TimesRoman' | 'Courier';
   isBold: boolean;
@@ -90,18 +94,28 @@ export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   };
 }
 
+// Check if string contains non-Latin Unicode characters (e.g. Gujarati, Devanagari, etc.)
+export function hasUnicodeChars(str: string): boolean {
+  return /[^\u0000-\u00FF]/.test(str);
+}
+
 export async function parsePdf(
   arrayBuffer: ArrayBuffer,
   password?: string
 ): Promise<{ pagesInfo: PageInfo[]; textItems: ExtractedTextItem[] }> {
+  // CRITICAL: Always slice buffer so Web Worker doesn't detach the caller's ArrayBuffer!
+  const bufferCopy = arrayBuffer.slice(0);
+
   const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(arrayBuffer),
+    data: new Uint8Array(bufferCopy),
     password: password || undefined,
   });
 
-  let pdfDoc;
+  let pdfDoc: pdfjsLib.PDFDocumentProxy;
   try {
     pdfDoc = await loadingTask.promise;
+    cachedPdfDoc = pdfDoc;
+    cachedBuffer = arrayBuffer;
   } catch (err: any) {
     if (err?.name === 'PasswordException') {
       const isIncorrect =
@@ -183,34 +197,72 @@ export async function parsePdf(
   return { pagesInfo, textItems };
 }
 
-export async function renderPageToCanvas(
+export interface RenderTaskController {
+  cancel: () => void;
+  promise: Promise<void>;
+}
+
+export function renderPageToCanvas(
   arrayBuffer: ArrayBuffer,
   pageNumber: number,
   canvas: HTMLCanvasElement,
   scale: number,
   password?: string
-): Promise<void> {
-  const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(arrayBuffer),
-    password: password || undefined,
-  });
+): RenderTaskController {
+  let isCancelled = false;
+  let activeRenderTask: any = null;
 
-  const pdfDoc = await loadingTask.promise;
-  const page = await pdfDoc.getPage(pageNumber);
+  const promise = (async () => {
+    // Re-use cached document if available and matches buffer
+    let pdfDoc = cachedPdfDoc;
+    if (!pdfDoc || cachedBuffer !== arrayBuffer) {
+      const bufferCopy = arrayBuffer.slice(0);
+      const loadingTask = pdfjsLib.getDocument({
+        data: new Uint8Array(bufferCopy),
+        password: password || undefined,
+      });
+      pdfDoc = await loadingTask.promise;
+      cachedPdfDoc = pdfDoc;
+      cachedBuffer = arrayBuffer;
+    }
 
-  const viewport = page.getViewport({ scale });
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
+    if (isCancelled) return;
 
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+    const page = await pdfDoc.getPage(pageNumber);
+    if (isCancelled) return;
 
-  const renderContext = {
-    canvasContext: ctx,
-    viewport: viewport,
+    const viewport = page.getViewport({ scale });
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Clear previous canvas content to avoid visual artifacts
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const renderContext = {
+      canvasContext: ctx,
+      viewport: viewport,
+    };
+
+    activeRenderTask = page.render(renderContext);
+    await activeRenderTask.promise;
+  })();
+
+  return {
+    cancel: () => {
+      isCancelled = true;
+      if (activeRenderTask) {
+        try {
+          activeRenderTask.cancel();
+        } catch (_) {
+          // ignore already completed or cancelled
+        }
+      }
+    },
+    promise,
   };
-
-  await page.render(renderContext).promise;
 }
 
 export async function generateEditedPdf(
@@ -218,7 +270,6 @@ export async function generateEditedPdf(
   editedItems: ExtractedTextItem[],
   password?: string
 ): Promise<Uint8Array> {
-  // Helper to get matching standard font
   const resolveFont = (
     fonts: Record<string, any>,
     family: string,
@@ -260,126 +311,36 @@ export async function generateEditedPdf(
     };
   };
 
-  // Approach A: Try standard pdf-lib loading with ignoreEncryption: true
-  try {
-    const pdfDoc = await PDFDocument.load(originalArrayBuffer, {
-      ignoreEncryption: true,
-    });
-    const fonts = await loadFonts(pdfDoc);
+  // Check if any edited text contains Unicode characters (like Gujarati or Devanagari)
+  const containsUnicode = editedItems.some(
+    (item) =>
+      item.isEdited &&
+      !item.isDeleted &&
+      hasUnicodeChars(item.currentText)
+  );
 
-    for (const item of editedItems) {
-      if (!item.isEdited && !item.isDeleted) continue;
-
-      const page = pdfDoc.getPage(item.pageNumber - 1);
-      const { width: pageWidth, height: pageHeight } = page.getSize();
-
-      const paddingX = 1.5;
-      const paddingY = 1.5;
-      const eraseX = Math.max(0, item.pdfX - paddingX);
-      const eraseY = Math.max(0, item.pdfY - item.fontSize * 0.28 - paddingY);
-      const eraseWidth = Math.min(pageWidth - eraseX, Math.max(item.pdfWidth, 10) + paddingX * 2);
-      const eraseHeight = Math.min(pageHeight - eraseY, item.fontSize * 1.25 + paddingY * 2);
-
-      page.drawRectangle({
-        x: eraseX,
-        y: eraseY,
-        width: eraseWidth,
-        height: eraseHeight,
-        color: rgb(1, 1, 1),
+  // If not Unicode, attempt fast vector edit with pdf-lib
+  if (!containsUnicode) {
+    try {
+      const pdfDoc = await PDFDocument.load(originalArrayBuffer.slice(0), {
+        ignoreEncryption: true,
       });
+      const fonts = await loadFonts(pdfDoc);
 
-      if (!item.isDeleted && item.currentText.trim().length > 0) {
-        const font = resolveFont(
-          fonts,
-          item.matchedFamily,
-          item.isBold,
-          item.isItalic
-        );
-        const { r, g, b } = hexToRgb(item.color || '#000000');
+      for (const item of editedItems) {
+        if (!item.isEdited && !item.isDeleted) continue;
 
-        page.drawText(item.currentText, {
-          x: item.pdfX,
-          y: item.pdfY,
-          size: item.fontSize,
-          font: font,
-          color: rgb(r, g, b),
-        });
-      }
-    }
+        const page = pdfDoc.getPage(item.pageNumber - 1);
+        const { width: pageWidth, height: pageHeight } = page.getSize();
 
-    return await pdfDoc.save();
-  } catch (directLoadError) {
-    console.warn(
-      'Direct PDF load with ignoreEncryption failed; falling back to high-res unlocked reconstitution:',
-      directLoadError
-    );
-
-    // Approach B: Unlocked Reconstitution Fallback for Encrypted Documents
-    const loadingTask = pdfjsLib.getDocument({
-      data: new Uint8Array(originalArrayBuffer),
-      password: password || undefined,
-    });
-    const decryptedPdf = await loadingTask.promise;
-    const numPages = decryptedPdf.numPages;
-
-    const newDoc = await PDFDocument.create();
-    const fonts = await loadFonts(newDoc);
-
-    for (let pageNum = 1; pageNum <= numPages; pageNum++) {
-      const page = await decryptedPdf.getPage(pageNum);
-      const unscaledViewport = page.getViewport({ scale: 1.0 });
-      const renderScale = 2.0; // High-res rendering for crisp print quality
-      const scaledViewport = page.getViewport({ scale: renderScale });
-
-      const offscreenCanvas = document.createElement('canvas');
-      offscreenCanvas.width = scaledViewport.width;
-      offscreenCanvas.height = scaledViewport.height;
-
-      const ctx = offscreenCanvas.getContext('2d');
-      if (ctx) {
-        await page.render({
-          canvasContext: ctx,
-          viewport: scaledViewport,
-        }).promise;
-      }
-
-      // Convert canvas to image PNG
-      const imgDataUrl = offscreenCanvas.toDataURL('image/png');
-      const imgBytes = await fetch(imgDataUrl).then((r) => r.arrayBuffer());
-      const embeddedImg = await newDoc.embedPng(imgBytes);
-
-      const newPage = newDoc.addPage([
-        unscaledViewport.width,
-        unscaledViewport.height,
-      ]);
-
-      newPage.drawImage(embeddedImg, {
-        x: 0,
-        y: 0,
-        width: unscaledViewport.width,
-        height: unscaledViewport.height,
-      });
-
-      // Apply text edits on this page
-      const pageEdits = editedItems.filter(
-        (i) => i.pageNumber === pageNum && (i.isEdited || i.isDeleted)
-      );
-
-      for (const item of pageEdits) {
         const paddingX = 1.5;
         const paddingY = 1.5;
         const eraseX = Math.max(0, item.pdfX - paddingX);
         const eraseY = Math.max(0, item.pdfY - item.fontSize * 0.28 - paddingY);
-        const eraseWidth = Math.min(
-          unscaledViewport.width - eraseX,
-          Math.max(item.pdfWidth, 10) + paddingX * 2
-        );
-        const eraseHeight = Math.min(
-          unscaledViewport.height - eraseY,
-          item.fontSize * 1.25 + paddingY * 2
-        );
+        const eraseWidth = Math.min(pageWidth - eraseX, Math.max(item.pdfWidth, 10) + paddingX * 2);
+        const eraseHeight = Math.min(pageHeight - eraseY, item.fontSize * 1.25 + paddingY * 2);
 
-        newPage.drawRectangle({
+        page.drawRectangle({
           x: eraseX,
           y: eraseY,
           width: eraseWidth,
@@ -396,7 +357,7 @@ export async function generateEditedPdf(
           );
           const { r, g, b } = hexToRgb(item.color || '#000000');
 
-          newPage.drawText(item.currentText, {
+          page.drawText(item.currentText, {
             x: item.pdfX,
             y: item.pdfY,
             size: item.fontSize,
@@ -405,8 +366,105 @@ export async function generateEditedPdf(
           });
         }
       }
+
+      return await pdfDoc.save();
+    } catch (directLoadError) {
+      console.warn(
+        'Direct PDF load failed or encountered encryption restrictions, falling back to high-res unlocked reconstitution:',
+        directLoadError
+      );
+    }
+  }
+
+  // Universal Fallback: High-res Canvas Reconstitution
+  // Natively supports all Unicode (Gujarati, Hindi, Arabic, Chinese, etc.) and all encrypted PDFs!
+  let pdfDoc = cachedPdfDoc;
+  if (!pdfDoc || cachedBuffer !== originalArrayBuffer) {
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(originalArrayBuffer.slice(0)),
+      password: password || undefined,
+    });
+    pdfDoc = await loadingTask.promise;
+    cachedPdfDoc = pdfDoc;
+    cachedBuffer = originalArrayBuffer;
+  }
+
+  const numPages = pdfDoc.numPages;
+  const newDoc = await PDFDocument.create();
+
+  for (let pageNum = 1; pageNum <= numPages; pageNum++) {
+    const page = await pdfDoc.getPage(pageNum);
+    const unscaledViewport = page.getViewport({ scale: 1.0 });
+    const renderScale = 2.0; // 2x crisp print resolution
+    const scaledViewport = page.getViewport({ scale: renderScale });
+
+    const offscreenCanvas = document.createElement('canvas');
+    offscreenCanvas.width = scaledViewport.width;
+    offscreenCanvas.height = scaledViewport.height;
+
+    const ctx = offscreenCanvas.getContext('2d');
+    if (!ctx) continue;
+
+    // Render underlying page content
+    await page.render({
+      canvasContext: ctx,
+      viewport: scaledViewport,
+    }).promise;
+
+    // Apply text edits on canvas (supports any Unicode / Gujarati font natively)
+    const pageEdits = editedItems.filter(
+      (i) => i.pageNumber === pageNum && (i.isEdited || i.isDeleted)
+    );
+
+    for (const item of pageEdits) {
+      const domX = item.domX * renderScale;
+      const domY = item.domY * renderScale;
+      const domWidth = Math.max(item.domWidth * renderScale, 15);
+      const domHeight = item.domHeight * renderScale;
+
+      // 1. Whiteout mask
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(domX - 2, domY - 2, domWidth + 4, domHeight + 4);
+
+      // 2. Draw replacement text if not erased
+      if (!item.isDeleted && item.currentText.trim().length > 0) {
+        ctx.fillStyle = item.color || '#000000';
+        const fontStyle = item.isItalic ? 'italic ' : '';
+        const fontWeight = item.isBold ? 'bold ' : 'normal ';
+        const fontSizePx = item.fontSize * renderScale;
+        const fontFamily =
+          item.matchedFamily === 'TimesRoman'
+            ? 'serif'
+            : item.matchedFamily === 'Courier'
+            ? 'monospace'
+            : 'sans-serif';
+
+        ctx.font = `${fontStyle}${fontWeight}${fontSizePx}px ${fontFamily}`;
+        ctx.textBaseline = 'alphabetic';
+
+        // domBaselineY is at domY + (item.fontSize * renderScale)
+        const baselineY = domY + fontSizePx * 0.85;
+        ctx.fillText(item.currentText, domX, baselineY);
+      }
     }
 
-    return await newDoc.save();
+    // Embed rendered canvas page into output PDF document
+    const imgDataUrl = offscreenCanvas.toDataURL('image/png');
+    const imgBytes = await fetch(imgDataUrl).then((r) => r.arrayBuffer());
+    const embeddedImg = await newDoc.embedPng(imgBytes);
+
+    const newPage = newDoc.addPage([
+      unscaledViewport.width,
+      unscaledViewport.height,
+    ]);
+
+    newPage.drawImage(embeddedImg, {
+      x: 0,
+      y: 0,
+      width: unscaledViewport.width,
+      height: unscaledViewport.height,
+    });
   }
+
+  return await newDoc.save();
 }

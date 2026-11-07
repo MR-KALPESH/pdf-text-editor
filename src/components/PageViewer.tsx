@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { ExtractedTextItem, PageInfo } from '../types/pdf';
-import { renderPageToCanvas } from '../utils/pdfProcessor';
+import { renderPageToCanvas, RenderTaskController } from '../utils/pdfProcessor';
 import { Edit3, CheckCircle2 } from 'lucide-react';
 
 interface PageViewerProps {
@@ -23,6 +23,7 @@ export const PageViewer: React.FC<PageViewerProps> = ({
   onSelectTextItem,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const activeTaskRef = useRef<RenderTaskController | null>(null);
   const [isRendering, setIsRendering] = useState(false);
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
 
@@ -30,17 +31,38 @@ export const PageViewer: React.FC<PageViewerProps> = ({
   useEffect(() => {
     if (!arrayBuffer || !canvasRef.current) return;
 
-    let isMounted = true;
+    // Cancel any previous in-flight render task
+    if (activeTaskRef.current) {
+      activeTaskRef.current.cancel();
+      activeTaskRef.current = null;
+    }
+
     setIsRendering(true);
 
-    renderPageToCanvas(arrayBuffer, currentPage, canvasRef.current, zoom, password)
-      .catch((err) => console.error('Canvas render error:', err))
+    const task = renderPageToCanvas(
+      arrayBuffer,
+      currentPage,
+      canvasRef.current,
+      zoom,
+      password
+    );
+    activeTaskRef.current = task;
+
+    task.promise
+      .catch((err) => {
+        // Ignore deliberate cancellation exceptions
+        if (err?.name !== 'RenderingCancelledException') {
+          console.error('Canvas render error:', err);
+        }
+      })
       .finally(() => {
-        if (isMounted) setIsRendering(false);
+        if (activeTaskRef.current === task) {
+          setIsRendering(false);
+        }
       });
 
     return () => {
-      isMounted = false;
+      task.cancel();
     };
   }, [arrayBuffer, currentPage, zoom, password]);
 
@@ -71,7 +93,7 @@ export const PageViewer: React.FC<PageViewerProps> = ({
 
         {/* Loading Spinner */}
         {isRendering && (
-          <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center rounded-lg z-20">
+          <div className="absolute inset-0 bg-slate-900/30 backdrop-blur-[1px] flex items-center justify-center rounded-lg z-20">
             <div className="flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 text-xs text-slate-300 shadow-lg">
               <div className="w-3.5 h-3.5 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
               <span>Rendering Page {currentPage}...</span>
