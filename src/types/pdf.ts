@@ -1,0 +1,48 @@
+export type FontCategory = 'sans-serif' | 'serif' | 'monospace';
+
+export interface ExtractedTextItem {
+  id: string;
+  pageNumber: number; // 1-indexed
+  originalText: string;
+  currentText: string;
+  // Native PDF coordinates (points, origin bottom-left)
+  pdfX: number;
+  pdfY: number;
+  pdfWidth: number;
+  pdfHeight: number;
+  // Screen/DOM coordinates relative to page viewport (pixels, origin top-left)
+  domX: number;
+  domY: number;
+  domWidth: number;
+  domHeight: number;
+  // Font & style properties
+  rawFontName: string;
+  matchedFamily: 'Helvetica' | 'TimesRoman' | 'Courier';
+  fontSize: number;
+  isBold: boolean;
+  isItalic: boolean;
+  color: string; // Hex color code (e.g. #000000)
+  isEdited: boolean;
+  isDeleted?: boolean;
+}
+
+export interface PageInfo {
+  pageNumber: number;
+  width: number; // native PDF points
+  height: number;
+  scale: number;
+  rotation: number;
+}
+
+export interface PDFDocumentState {
+  fileName: string;
+  fileSize: number;
+  arrayBuffer: ArrayBuffer | null;
+  password?: string;
+  numPages: number;
+  currentPage: number;
+  pagesInfo: PageInfo[];
+  textItems: ExtractedTextItem[];
+  zoom: number;
+  isProcessing: boolean;
+}
