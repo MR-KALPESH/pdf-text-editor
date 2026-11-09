@@ -33,7 +33,6 @@ export function detectFontStyle(
   isBold: boolean;
   isItalic: boolean;
 } {
-  // If sample text contains Gujarati characters, prioritize Gujarati typography
   if (textSample && /[\u0A80-\u0AFF]/.test(textSample)) {
     return {
       family: 'Gujarati',
@@ -104,13 +103,95 @@ export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   }
   const num = parseInt(cleanHex, 16);
   if (isNaN(num)) {
-    return { r: 0, g: 0, b: 0 };
+    return { r: 1, g: 1, b: 1 };
   }
   return {
     r: ((num >> 16) & 255) / 255,
     g: ((num >> 8) & 255) / 255,
     b: (num & 255) / 255,
   };
+}
+
+export function rgbToHex(r: number, g: number, b: number): string {
+  const toHex = (c: number) => {
+    const hex = Math.max(0, Math.min(255, Math.round(c))).toString(16);
+    return hex.length === 1 ? '0' + hex : hex;
+  };
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+// Sample background color around a given text box on the rendered canvas
+export function sampleBackgroundColor(
+  canvas: HTMLCanvasElement | null,
+  domX: number,
+  domY: number,
+  domWidth: number,
+  domHeight: number,
+  zoom: number
+): string {
+  if (!canvas) return '#FFFFFF';
+
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '#FFFFFF';
+
+    // Canvas internal pixel scaling factor relative to CSS display pixels
+    const styleWidth = parseFloat(canvas.style.width) || canvas.width;
+    const ratio = canvas.width / styleWidth;
+
+    const screenX = domX * zoom * ratio;
+    const screenY = domY * zoom * ratio;
+    const screenWidth = domWidth * zoom * ratio;
+    const screenHeight = domHeight * zoom * ratio;
+
+    // Points to sample (just outside the text glyph boundaries)
+    const offset = Math.max(2, Math.round(3 * ratio));
+    const samplePoints = [
+      { x: screenX + screenWidth / 2, y: screenY - offset }, // Above
+      { x: screenX + screenWidth / 2, y: screenY + screenHeight + offset }, // Below
+      { x: screenX - offset, y: screenY + screenHeight / 2 }, // Left
+      { x: screenX + screenWidth + offset, y: screenY + screenHeight / 2 }, // Right
+      { x: screenX - offset, y: screenY - offset }, // Top-Left
+      { x: screenX + screenWidth + offset, y: screenY - offset }, // Top-Right
+    ];
+
+    const samples: { r: number; g: number; b: number }[] = [];
+
+    for (const pt of samplePoints) {
+      const px = Math.floor(pt.x);
+      const py = Math.floor(pt.y);
+
+      if (px >= 0 && px < canvas.width && py >= 0 && py < canvas.height) {
+        const pixelData = ctx.getImageData(px, py, 1, 1).data;
+        // Ignore fully transparent or pure dark text pixels
+        if (pixelData[3] > 100) {
+          const brightness = (pixelData[0] + pixelData[1] + pixelData[2]) / 3;
+          // Document backgrounds are typically light (brightness > 60)
+          if (brightness > 60) {
+            samples.push({
+              r: pixelData[0],
+              g: pixelData[1],
+              b: pixelData[2],
+            });
+          }
+        }
+      }
+    }
+
+    if (samples.length === 0) {
+      return '#FFFFFF';
+    }
+
+    // Average the sampled background colors
+    const avgR = samples.reduce((sum, s) => sum + s.r, 0) / samples.length;
+    const avgG = samples.reduce((sum, s) => sum + s.g, 0) / samples.length;
+    const avgB = samples.reduce((sum, s) => sum + s.b, 0) / samples.length;
+
+    return rgbToHex(avgR, avgG, avgB);
+  } catch (err) {
+    console.warn('Could not sample background color:', err);
+    return '#FFFFFF';
+  }
 }
 
 export function hasUnicodeChars(str: string): boolean {
@@ -234,7 +315,6 @@ function clusterPageTextItems(
       );
       const dominantFontName = currentCluster[0].fontName;
 
-      // Detect style with Gujarati support
       const style = detectFontStyle(dominantFontName, mergedText);
 
       const [domX, domBaselineY] = viewport.convertToViewportPoint(
@@ -264,6 +344,7 @@ function clusterPageTextItems(
         isBold: style.isBold,
         isItalic: style.isItalic,
         color: '#000000',
+        bgColor: '#FFFFFF',
         isEdited: false,
       });
 
@@ -468,7 +549,6 @@ export async function generateEditedPdf(
     };
   };
 
-  // Check if any edited text contains Unicode/Gujarati characters
   const containsUnicode = editedItems.some(
     (item) =>
       item.isEdited &&
@@ -476,7 +556,7 @@ export async function generateEditedPdf(
       hasUnicodeChars(item.currentText)
   );
 
-  // If standard ASCII/Latin and not Gujarati, try native vector edit first
+  // If standard ASCII/Latin and not Gujarati, try native vector edit
   if (!containsUnicode) {
     try {
       const pdfDoc = await PDFDocument.load(originalArrayBuffer.slice(0), {
@@ -497,12 +577,14 @@ export async function generateEditedPdf(
         const eraseWidth = Math.min(pageWidth - eraseX, Math.max(item.pdfWidth, 10) + paddingX * 2);
         const eraseHeight = Math.min(pageHeight - eraseY, item.fontSize * 1.25 + paddingY * 2);
 
+        // USE THE SAMPLED / CONFIGURED BACKGROUND COLOR!
+        const { r: bgR, g: bgG, b: bgB } = hexToRgb(item.bgColor || '#FFFFFF');
         page.drawRectangle({
           x: eraseX,
           y: eraseY,
           width: eraseWidth,
           height: eraseHeight,
-          color: rgb(1, 1, 1),
+          color: rgb(bgR, bgG, bgB),
         });
 
         if (!item.isDeleted && item.currentText.trim().length > 0) {
@@ -533,7 +615,7 @@ export async function generateEditedPdf(
     }
   }
 
-  // Universal Fallback: High-res Canvas Reconstitution (supports Unicode & Gujarati flawlessly)
+  // Universal Fallback: High-res Canvas Reconstitution (supports Unicode, Gujarati & Custom Background Colors)
   let pdfDoc = cachedPdfDoc;
   if (!pdfDoc || cachedBuffer !== originalArrayBuffer) {
     const loadingTask = pdfjsLib.getDocument({
@@ -567,7 +649,7 @@ export async function generateEditedPdf(
       viewport: scaledViewport,
     }).promise;
 
-    // Apply text edits on canvas
+    // Apply text edits on canvas with matching background color
     const pageEdits = editedItems.filter(
       (i) => i.pageNumber === pageNum && (i.isEdited || i.isDeleted)
     );
@@ -578,8 +660,8 @@ export async function generateEditedPdf(
       const domWidth = Math.max(item.domWidth * renderScale, 15);
       const domHeight = item.domHeight * renderScale;
 
-      // 1. Whiteout mask
-      ctx.fillStyle = '#FFFFFF';
+      // 1. Fill mask with the EXACT MATCHING BACKGROUND COLOR!
+      ctx.fillStyle = item.bgColor || '#FFFFFF';
       ctx.fillRect(domX - 2, domY - 2, domWidth + 4, domHeight + 4);
 
       // 2. Draw replacement text if not erased

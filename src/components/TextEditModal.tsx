@@ -10,6 +10,7 @@ import {
   Palette,
   Sparkles,
   Languages,
+  Pipette,
 } from 'lucide-react';
 import { ExtractedTextItem } from '../types/pdf';
 
@@ -34,6 +35,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
   const [isBold, setIsBold] = useState(item.isBold);
   const [isItalic, setIsItalic] = useState(item.isItalic);
   const [color, setColor] = useState(item.color || '#000000');
+  const [bgColor, setBgColor] = useState(item.bgColor || '#FFFFFF');
   const [isDeleted, setIsDeleted] = useState(!!item.isDeleted);
 
   useEffect(() => {
@@ -47,6 +49,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
     setIsBold(item.isBold);
     setIsItalic(item.isItalic);
     setColor(item.color || '#000000');
+    setBgColor(item.bgColor || '#FFFFFF');
     setIsDeleted(!!item.isDeleted);
   }, [item]);
 
@@ -57,7 +60,8 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
       fontSize !== item.fontSize ||
       isBold !== item.isBold ||
       isItalic !== item.isItalic ||
-      color !== (item.color || '#000000');
+      color !== (item.color || '#000000') ||
+      bgColor !== (item.bgColor || '#FFFFFF');
     const isDeletionChanged = isDeleted !== !!item.isDeleted;
 
     const isEdited = isTextChanged || isStyleChanged || isDeleted || isDeletionChanged;
@@ -70,6 +74,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
       isBold,
       isItalic,
       color,
+      bgColor,
       isDeleted,
       isEdited,
     });
@@ -84,16 +89,41 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
     setIsBold(item.isBold);
     setIsItalic(item.isItalic);
     setColor('#000000');
+    setBgColor('#FFFFFF');
     setIsDeleted(false);
   };
 
-  const colorPresets = [
+  // Browser EyeDropper API (supported in Chromium/Edge/Safari on macOS)
+  const handlePickEyeDropper = async () => {
+    if ('EyeDropper' in window) {
+      try {
+        const eyeDropper = new (window as any).EyeDropper();
+        const result = await eyeDropper.open();
+        if (result?.sRGBHex) {
+          setBgColor(result.sRGBHex);
+        }
+      } catch (_) {
+        // User canceled eyedropper
+      }
+    }
+  };
+
+  const textColorPresets = [
     { label: 'Black', hex: '#000000' },
     { label: 'Dark Gray', hex: '#374151' },
     { label: 'Navy Blue', hex: '#1e3a8a' },
     { label: 'Royal Blue', hex: '#2563eb' },
     { label: 'Red', hex: '#dc2626' },
     { label: 'Dark Green', hex: '#15803d' },
+  ];
+
+  const bgColorPresets = [
+    { label: 'Document White', hex: '#FFFFFF' },
+    { label: 'Beige / Cream', hex: '#FAF7EE' },
+    { label: 'Off-White', hex: '#F4F4F5' },
+    { label: 'Light Gray', hex: '#E5E7EB' },
+    { label: 'Pale Yellow', hex: '#FEF9C3' },
+    { label: 'Pale Blue', hex: '#E0F2FE' },
   ];
 
   const getCssFontFamily = () => {
@@ -110,6 +140,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
   };
 
   const isGujaratiDetected = /[\u0A80-\u0AFF]/.test(currentText || item.originalText);
+  const hasEyeDropper = typeof window !== 'undefined' && 'EyeDropper' in window;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
@@ -122,7 +153,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
             </span>
             <div>
               <h2 className="font-semibold text-slate-100 text-sm md:text-base leading-none">
-                Edit Text (Exact Style Match)
+                Edit Text (Exact Style & Background Match)
               </h2>
               <span className="text-[11px] text-slate-400 mt-1 block">
                 {isGujaratiDetected ? 'Gujarati Indic Font Active' : 'Latin Typography Active'}
@@ -162,11 +193,11 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
             </div>
           )}
 
-          {/* Replacement Text Editor (Document-Accurate High-Contrast White Paper View) */}
+          {/* Replacement Text Editor (Live Background & Font Preview) */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-semibold text-slate-200">
-                New Replacement Text (Paper Preview):
+                New Replacement Text (Live Preview):
               </label>
               {isGujaratiDetected && (
                 <span className="text-[10px] text-indigo-300 bg-indigo-500/10 px-2 py-0.5 rounded-full border border-indigo-500/30 flex items-center">
@@ -175,18 +206,22 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               )}
             </div>
 
-            {/* High-Contrast White Background for Crisp Font Visibility */}
-            <div className="p-1 rounded-xl bg-slate-800 border border-slate-700">
+            {/* Container renders with the EXACT matching background color */}
+            <div
+              className="p-1 rounded-xl border border-slate-700 transition-colors shadow-inner"
+              style={{ backgroundColor: bgColor }}
+            >
               <textarea
                 value={currentText}
                 onChange={(e) => setCurrentText(e.target.value)}
                 disabled={isDeleted}
                 rows={3}
                 placeholder="Type replacement text here..."
-                className={`w-full px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/40 text-base shadow-sm transition-all leading-relaxed ${
+                className={`w-full px-3.5 py-2.5 rounded-lg border border-transparent focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/40 text-base transition-all leading-relaxed ${
                   isDeleted ? 'opacity-40 line-through' : ''
                 }`}
                 style={{
+                  backgroundColor: bgColor,
                   fontFamily: getCssFontFamily(),
                   fontWeight: isBold ? 700 : 400,
                   fontStyle: isItalic ? 'italic' : 'normal',
@@ -197,11 +232,69 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
             </div>
           </div>
 
-          {/* Style Controls */}
+          {/* Background Mask Color Section */}
+          <div className="p-3.5 bg-slate-800/60 rounded-xl border border-slate-700/60 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-200 flex items-center">
+                <Palette className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
+                Background Color (Matches Card / Document)
+              </span>
+              <span className="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-700">
+                {bgColor.toUpperCase()}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Native Eyedropper Button */}
+              {hasEyeDropper && (
+                <button
+                  type="button"
+                  onClick={handlePickEyeDropper}
+                  className="flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition-colors"
+                  title="Pick exact background color from any pixel on your screen"
+                >
+                  <Pipette className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>Pick Color</span>
+                </button>
+              )}
+
+              {/* Color Picker Input */}
+              <div className="flex items-center space-x-1.5 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700">
+                <input
+                  type="color"
+                  value={bgColor}
+                  onChange={(e) => setBgColor(e.target.value)}
+                  className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
+                  title="Choose custom background color"
+                />
+                <span className="text-[11px] text-slate-300">Custom</span>
+              </div>
+
+              {/* Quick Background Presets */}
+              <div className="flex items-center space-x-1.5 pl-1">
+                {bgColorPresets.map((preset) => (
+                  <button
+                    key={preset.hex}
+                    type="button"
+                    onClick={() => setBgColor(preset.hex)}
+                    className={`w-5 h-5 rounded-md border transition-transform hover:scale-125 ${
+                      bgColor.toLowerCase() === preset.hex.toLowerCase()
+                        ? 'ring-2 ring-indigo-500 border-white'
+                        : 'border-slate-600'
+                    }`}
+                    style={{ backgroundColor: preset.hex }}
+                    title={preset.label}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Typography Style Controls */}
           <div className="p-4 bg-slate-800/60 rounded-xl border border-slate-700/60 space-y-3.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-300 flex items-center">
-                <Type className="w-3.5 h-3.5 mr-1.5 text-indigo-400" /> Typography & Style
+                <Type className="w-3.5 h-3.5 mr-1.5 text-indigo-400" /> Typography & Font Style
               </span>
               <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 font-medium">
                 Auto-Matched
@@ -263,7 +356,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               </div>
             </div>
 
-            {/* Bold / Italic & Color Presets */}
+            {/* Bold / Italic & Text Color */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex items-center space-x-1.5">
                 <button
@@ -295,20 +388,20 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                 </button>
               </div>
 
-              {/* Color Presets */}
+              {/* Text Color Presets */}
               <div className="flex items-center space-x-2">
                 <div className="flex items-center space-x-1">
-                  <Palette className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="text-[11px] text-slate-400">Text:</span>
                   <input
                     type="color"
                     value={color}
                     onChange={(e) => setColor(e.target.value)}
-                    className="w-7 h-7 rounded border-0 bg-transparent cursor-pointer"
-                    title="Custom color"
+                    className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer"
+                    title="Custom text color"
                   />
                 </div>
                 <div className="flex space-x-1">
-                  {colorPresets.map((preset) => (
+                  {textColorPresets.map((preset) => (
                     <button
                       key={preset.hex}
                       type="button"
@@ -332,7 +425,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                   Erase Original Area
                 </p>
                 <p className="text-[10px] text-red-400/80">
-                  Whiteouts the original text completely from the PDF
+                  Fills original area with matching background color
                 </p>
               </div>
             </div>

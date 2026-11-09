@@ -21,7 +21,8 @@ export interface ExtractedTextItem {
   fontSize: number;
   isBold: boolean;
   isItalic: boolean;
-  color: string; // Hex color code (e.g. #000000)
+  color: string; // Hex color code for text (e.g. #000000)
+  bgColor?: string; // Hex color code for background mask (e.g. #FFFFFF or sampled)
   isEdited: boolean;
   isDeleted?: boolean;
   isCustomArea?: boolean;

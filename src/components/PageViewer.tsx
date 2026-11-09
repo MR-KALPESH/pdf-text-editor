@@ -1,6 +1,10 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { ExtractedTextItem, PageInfo } from '../types/pdf';
-import { renderPageToCanvas, RenderTaskController } from '../utils/pdfProcessor';
+import {
+  renderPageToCanvas,
+  RenderTaskController,
+  sampleBackgroundColor,
+} from '../utils/pdfProcessor';
 import { Edit3, CheckCircle2 } from 'lucide-react';
 
 interface PageViewerProps {
@@ -125,17 +129,25 @@ export const PageViewer: React.FC<PageViewerProps> = ({
     setIsDrawing(false);
     setDrawStart(null);
 
-    // Only create box if sufficiently large (> 10x10 px)
     if (currentBox.width > 12 && currentBox.height > 10) {
       const domX = currentBox.x / zoom;
       const domY = currentBox.y / zoom;
       const domWidth = currentBox.width / zoom;
       const domHeight = currentBox.height / zoom;
 
-      // In PDF coordinates:
       const pdfX = domX;
       const pdfY = pageInfo.height - domY - domHeight;
       const calculatedFontSize = Math.max(8, Math.round(domHeight * 0.75 * 10) / 10);
+
+      // Auto-sample the card background under/around this drawn box
+      const sampledBg = sampleBackgroundColor(
+        canvasRef.current,
+        domX,
+        domY,
+        domWidth,
+        domHeight,
+        zoom
+      );
 
       const newItem: ExtractedTextItem = {
         id: `p${currentPage}-custom-${Date.now()}`,
@@ -156,6 +168,7 @@ export const PageViewer: React.FC<PageViewerProps> = ({
         isBold: false,
         isItalic: false,
         color: '#000000',
+        bgColor: sampledBg || '#FFFFFF',
         isEdited: true,
         isCustomArea: true,
       };
@@ -163,6 +176,24 @@ export const PageViewer: React.FC<PageViewerProps> = ({
       onAddCustomArea(newItem);
     }
     setCurrentBox(null);
+  };
+
+  const handleItemClick = (item: ExtractedTextItem) => {
+    // If background color hasn't been explicitly customized yet, auto-sample from canvas
+    if (!item.bgColor || item.bgColor === '#FFFFFF') {
+      const sampled = sampleBackgroundColor(
+        canvasRef.current,
+        item.domX,
+        item.domY,
+        item.domWidth,
+        item.domHeight,
+        zoom
+      );
+      if (sampled && sampled !== '#FFFFFF') {
+        item = { ...item, bgColor: sampled };
+      }
+    }
+    onSelectTextItem(item);
   };
 
   return (
@@ -236,7 +267,7 @@ export const PageViewer: React.FC<PageViewerProps> = ({
                 onClick={(e) => {
                   e.stopPropagation();
                   if (activeMode === 'select') {
-                    onSelectTextItem(item);
+                    handleItemClick(item);
                   }
                 }}
                 onMouseEnter={() => setHoveredItemId(item.id)}
@@ -261,11 +292,12 @@ export const PageViewer: React.FC<PageViewerProps> = ({
                 }`}
                 title={`Click to edit:\n"${item.currentText || item.originalText}"\nFont: ${item.matchedFamily} ${item.fontSize}pt`}
               >
-                {/* Visual Whiteout Mask & Replacement Display */}
+                {/* Visual Background Mask & Replacement Display */}
                 {isEdited && (
                   <div
-                    className="absolute inset-0 bg-white flex items-center px-1 rounded shadow-sm overflow-visible"
+                    className="absolute inset-0 flex items-center px-1 rounded shadow-sm overflow-visible"
                     style={{
+                      backgroundColor: isDeleted ? '#FFFFFF' : item.bgColor || '#FFFFFF',
                       fontFamily: cssFontFamily,
                       fontSize: `${item.fontSize * zoom}px`,
                       fontWeight: item.isBold ? 700 : 400,
