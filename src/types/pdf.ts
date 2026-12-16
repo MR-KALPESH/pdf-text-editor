@@ -1,5 +1,29 @@
 export type FontCategory = 'sans-serif' | 'serif' | 'monospace' | 'gujarati';
 
+export interface EraseBounds {
+  pdfX: number;
+  pdfY: number;
+  pdfWidth: number;
+  pdfHeight: number;
+  domX: number;
+  domY: number;
+  domWidth: number;
+  domHeight: number;
+}
+
+export interface PreservedBorderLine {
+  orientation: 'horizontal' | 'vertical';
+  domX: number;
+  domY: number;
+  domWidth: number;
+  domHeight: number;
+  pdfX: number;
+  pdfY: number;
+  pdfWidth: number;
+  pdfHeight: number;
+  color: string;
+}
+
 export interface ExtractedTextItem {
   id: string;
   pageNumber: number; // 1-indexed
@@ -10,9 +34,10 @@ export interface ExtractedTextItem {
   pdfY: number;
   pdfWidth: number;
   pdfHeight: number;
-  // Screen/DOM coordinates relative to page viewport (pixels, origin top-left)
+  // Screen/DOM coordinates relative to unscaled page viewport (pixels, origin top-left)
   domX: number;
   domY: number;
+  domBaselineY: number;
   domWidth: number;
   domHeight: number;
   // Font & style properties
@@ -23,6 +48,12 @@ export interface ExtractedTextItem {
   isItalic: boolean;
   color: string; // Hex color code for text (e.g. #000000)
   bgColor?: string; // Hex color code for background mask (e.g. #FFFFFF or sampled)
+  ascentRatio?: number;
+  descentRatio?: number;
+  offsetX?: number;
+  offsetY?: number;
+  eraseBounds?: EraseBounds;
+  preservedBorders?: PreservedBorderLine[];
   isEdited: boolean;
   isDeleted?: boolean;
   isCustomArea?: boolean;

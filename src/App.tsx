@@ -203,6 +203,11 @@ export const App: React.FC = () => {
         .map((item) => ({
           ...item,
           currentText: item.originalText,
+          bgColor: '#FFFFFF',
+          offsetX: 0,
+          offsetY: 0,
+          eraseBounds: undefined,
+          preservedBorders: undefined,
           isEdited: false,
           isDeleted: false,
         })),
@@ -498,6 +503,12 @@ export const App: React.FC = () => {
                 activeMode={activeMode}
                 onSelectTextItem={handleSelectTextItem}
                 onAddCustomArea={handleAddCustomArea}
+                onNonTextClick={() =>
+                  showNotification(
+                    'info',
+                    'This area is embedded as an image/graphic. Click and drag a box directly over it to edit or replace it!'
+                  )
+                }
               />
             </main>
           </div>

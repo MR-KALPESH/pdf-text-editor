@@ -36,6 +36,8 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
   const [isItalic, setIsItalic] = useState(item.isItalic);
   const [color, setColor] = useState(item.color || '#000000');
   const [bgColor, setBgColor] = useState(item.bgColor || '#FFFFFF');
+  const [offsetX, setOffsetX] = useState(item.offsetX || 0);
+  const [offsetY, setOffsetY] = useState(item.offsetY || 0);
   const [isDeleted, setIsDeleted] = useState(!!item.isDeleted);
 
   useEffect(() => {
@@ -50,6 +52,8 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
     setIsItalic(item.isItalic);
     setColor(item.color || '#000000');
     setBgColor(item.bgColor || '#FFFFFF');
+    setOffsetX(item.offsetX || 0);
+    setOffsetY(item.offsetY || 0);
     setIsDeleted(!!item.isDeleted);
   }, [item]);
 
@@ -61,7 +65,9 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
       isBold !== item.isBold ||
       isItalic !== item.isItalic ||
       color !== (item.color || '#000000') ||
-      bgColor !== (item.bgColor || '#FFFFFF');
+      bgColor !== (item.bgColor || '#FFFFFF') ||
+      offsetX !== (item.offsetX || 0) ||
+      offsetY !== (item.offsetY || 0);
     const isDeletionChanged = isDeleted !== !!item.isDeleted;
 
     const isEdited = isTextChanged || isStyleChanged || isDeleted || isDeletionChanged;
@@ -75,6 +81,8 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
       isItalic,
       color,
       bgColor,
+      offsetX,
+      offsetY,
       isDeleted,
       isEdited,
     });
@@ -89,7 +97,9 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
     setIsBold(item.isBold);
     setIsItalic(item.isItalic);
     setColor('#000000');
-    setBgColor('#FFFFFF');
+    setBgColor(item.bgColor || '#FFFFFF');
+    setOffsetX(0);
+    setOffsetY(0);
     setIsDeleted(false);
   };
 
@@ -213,7 +223,13 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
             >
               <textarea
                 value={currentText}
-                onChange={(e) => setCurrentText(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCurrentText(val);
+                  if (/[\u0A80-\u0AFF]/.test(val) && matchedFamily !== 'Gujarati') {
+                    setMatchedFamily('Gujarati');
+                  }
+                }}
                 disabled={isDeleted}
                 rows={3}
                 placeholder="Type replacement text here..."
@@ -411,6 +427,66 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                       title={preset.label}
                     />
                   ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Position Fine-Tuning (pt) for tight table cells */}
+            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-700/50">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  Horizontal Nudge X (pt)
+                </label>
+                <div className="flex items-center space-x-1">
+                  <button
+                    type="button"
+                    onClick={() => setOffsetX((x: number) => Math.round((x - 0.5) * 10) / 10)}
+                    className="px-2 py-1 bg-slate-900 hover:bg-slate-700 border border-slate-700 rounded text-xs text-slate-200"
+                  >
+                    ←
+                  </button>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={offsetX}
+                    onChange={(e) => setOffsetX(parseFloat(e.target.value) || 0)}
+                    className="w-full px-2 py-1 text-center bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setOffsetX((x: number) => Math.round((x + 0.5) * 10) / 10)}
+                    className="px-2 py-1 bg-slate-900 hover:bg-slate-700 border border-slate-700 rounded text-xs text-slate-200"
+                  >
+                    →
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  Vertical Nudge Y (pt)
+                </label>
+                <div className="flex items-center space-x-1">
+                  <button
+                    type="button"
+                    onClick={() => setOffsetY((y: number) => Math.round((y - 0.5) * 10) / 10)}
+                    className="px-2 py-1 bg-slate-900 hover:bg-slate-700 border border-slate-700 rounded text-xs text-slate-200"
+                  >
+                    ↑
+                  </button>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={offsetY}
+                    onChange={(e) => setOffsetY(parseFloat(e.target.value) || 0)}
+                    className="w-full px-2 py-1 text-center bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setOffsetY((y: number) => Math.round((y + 0.5) * 10) / 10)}
+                    className="px-2 py-1 bg-slate-900 hover:bg-slate-700 border border-slate-700 rounded text-xs text-slate-200"
+                  >
+                    ↓
+                  </button>
                 </div>
               </div>
             </div>
